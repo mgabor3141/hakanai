@@ -41,14 +41,28 @@ RUN apk add --no-cache \
   && npm cache clean --force \
   && sed -i '1s|.*|#!/usr/bin/env bun|' "$(readlink -f "$(command -v pi)")"
 
-ENV HOME=/root
-RUN mkdir -p /work /root/.pi/agent/extensions
-COPY extensions/ /root/.pi/agent/extensions/
+# Run the agent as the unprivileged `bun` user (uid 1000) baked into the base
+# image, NOT root. This is the highest-value hardening target: the agent executes
+# untrusted, prompt-injectable model output with a bash-capable toolchain, so a
+# container escape or local privilege-escalation bug is far less useful to it
+# when it never had root inside the container to begin with. The network-layer
+# guarantees (egress allowlist, per-conversation --internal net, /work-only
+# export guard) still stand; this narrows the in-container blast radius on top.
+#
+# HOME points at the user's own home so pi's settings/extensions -- and the
+# runtime models.json/settings.json entrypoint.sh writes under $HOME at spawn --
+# live somewhere it can write, and /work (the disposable volume mountpoint) is
+# owned by it.
+ENV HOME=/home/bun
+RUN mkdir -p /work /home/bun/.pi/agent/extensions
+COPY extensions/ /home/bun/.pi/agent/extensions/
 # models.json is NOT baked: entrypoint.sh writes it at spawn time from the
 # runtime provider config (see entrypoint.sh and inference-sidecar/proxy.ts).
-COPY AGENTS.md /root/.pi/agent/AGENTS.md
+COPY AGENTS.md /home/bun/.pi/agent/AGENTS.md
 COPY entrypoint.sh /usr/local/bin/hakanai-agent
-RUN chmod +x /usr/local/bin/hakanai-agent
+RUN chmod +x /usr/local/bin/hakanai-agent \
+  && chown -R bun:bun /work /home/bun
+USER bun
 WORKDIR /work
 EXPOSE 7000
 CMD ["hakanai-agent"]
