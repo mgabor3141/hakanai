@@ -29,5 +29,8 @@
   "devDependencies": {
     "@types/node": "^26.0.0",
     "@types/react-dom": "^19.2.3"
+  },
+  "overrides": {
+    "enhanced-resolve": ">=5.22.1"
   }
 }
