@@ -12,5 +12,16 @@ COPY package.json bun.lock ./
 RUN bun install --frozen-lockfile
 COPY proxy.ts ./
 
+# Drop to the unprivileged `bun` user (uid 1000) baked into the base image for
+# runtime. `bun install` above ran as root at build (fine); only the running
+# proxy needs to be non-root. The sidecar's whole job is holding the Google
+# credential, so keeping it off root narrows the blast radius around that secret.
+#
+# The credential at /state/adc.json is written by the (root) control plane, which
+# chowns it to uid 1000 mode 0600 (see control-plane/google-auth.ts) so exactly
+# this user -- and only this user + root -- can read it. It stays 0600 (never
+# world-readable) despite living on the shared state volume.
+USER bun
+
 EXPOSE 8900
 CMD ["bun", "proxy.ts"]

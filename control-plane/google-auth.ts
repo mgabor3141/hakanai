@@ -16,7 +16,7 @@
 // helper container. This is a setup-time OPERATOR action, so the helper uses the
 // default bridge (direct internet) -- it does NOT go through our egress proxy.
 import { $ } from "bun";
-import { copyFile, rename } from "node:fs/promises";
+import { chmod, chown, copyFile, rename } from "node:fs/promises";
 import { ADC_FILE } from "./settings-store";
 
 // google/cloud-sdk:slim pinned by digest (renovate.json's docker policy; this
@@ -169,11 +169,22 @@ export async function completeGoogleAuth(code: string): Promise<Phase> {
     await killHelper();
     return flow.phase;
   }
-  // Normalize the freshly-written ADC to the path the sidecar expects.
+  // Normalize the freshly-written ADC to the path the sidecar expects, then hand
+  // ownership to the sidecar's runtime uid. gcloud (running as root in the helper)
+  // writes the ADC 0600 root:root; the inference sidecar now runs as the
+  // unprivileged `bun` user (uid/gid 1000), which could not read a root-owned
+  // 0600 file and would fail closed with "sidecar auth failed". The control plane
+  // runs as root (accepted), so it chowns the credential to 1000:1000 and keeps
+  // it 0600 -- readable by exactly root + the sidecar, never world-readable,
+  // despite sharing the state volume.
+  const ADC_UID = 1000;
+  const ADC_GID = 1000;
   try {
     await rename(ADC_SRC, ADC_FILE).catch(async () => {
       await copyFile(ADC_SRC, ADC_FILE);
     });
+    await chown(ADC_FILE, ADC_UID, ADC_GID);
+    await chmod(ADC_FILE, 0o600);
   } catch (e) {
     flow.phase = "error";
     flow.error = `ADC written but could not be normalized: ${(e as Error).message}`;
